@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fix a hang on a home or relative path directly followed by other text, such as a Korean particle (`~/projects/app를`).
+
 ## 0.1.0
 
 - Translate prompts to English before they reach the model, with a live `EN ▸` preview while typing and a dimmed `KO ▸` original under the sent message.

@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import { describe, expect, it } from "vitest";
 import {
 	blockUnits,
@@ -10,6 +11,33 @@ import {
 } from "../src/markdown.ts";
 
 // one sample per INLINE_PATTERNS category: [text, the span that must be protected]
+const MARKDOWN_MODULE = new URL("../src/markdown.ts", import.meta.url).href;
+
+function planInChild(
+	input: string,
+	timeoutMs = 2_000,
+): Promise<{ code: number | null; signal: NodeJS.Signals | null; timedOut: boolean }> {
+	const script = `import { planMarkdown } from ${JSON.stringify(MARKDOWN_MODULE)}; planMarkdown(${JSON.stringify(input)});`;
+	return new Promise((resolve, reject) => {
+		const child = spawn(process.execPath, ["--input-type=module", "--eval", script], {
+			stdio: "ignore",
+		});
+		let timedOut = false;
+		const timer = setTimeout(() => {
+			timedOut = true;
+			child.kill("SIGKILL");
+		}, timeoutMs);
+		child.once("error", (error) => {
+			clearTimeout(timer);
+			reject(error);
+		});
+		child.once("exit", (code, signal) => {
+			clearTimeout(timer);
+			resolve({ code, signal, timedOut });
+		});
+	});
+}
+
 const CATEGORIES: [string, string][] = [
 	["Keep ⟦literal⟧ as is today", "⟦literal⟧"],
 	["See the logo ![alt text](img/logo.png) here", "![alt text](img/logo.png)"],
@@ -53,6 +81,33 @@ describe("maskText", () => {
 		expect(maskText("`code`")).toBeNull();
 		expect(maskText("src/index.ts")).toBeNull();
 		expect(maskText("123 - 456")).toBeNull();
+	});
+
+	it.each([
+		["Open ~/ now, please.", "~/"],
+		["Open ./ now, please.", "./"],
+		["Open ../ now, please.", "../"],
+		["Open ~/projects/app/ now, please.", "~/projects/app/"],
+		["Open ./scripts/build:12:3 now, please.", "./scripts/build:12:3"],
+		["Open ../src/index.ts:12 now, please.", "../src/index.ts:12"],
+		["Read `~/projects/app` before continuing.", "`~/projects/app`"],
+	])("preserves rooted path %s", (text, span) => {
+		const unit = maskText(text);
+		expect(unit?.spans).toContain(span);
+		expect(unit && unmask(unit)).toBe(text);
+	});
+});
+
+describe("path parsing regression", () => {
+	it.each([
+		"Read `~/abcdefghijklmnopqrstuvwxyzabcdef` before continuing.",
+		`See ~/${"a".repeat(32)}#anchor now.`,
+		`See ~/${"a".repeat(32)}=x now.`,
+	])("finishes before the subprocess deadline for %j", async (input) => {
+		const result = await planInChild(input);
+		expect(result.timedOut).toBe(false);
+		expect(result.signal).toBeNull();
+		expect(result.code).toBe(0);
 	});
 });
 
